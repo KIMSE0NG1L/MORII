@@ -1431,12 +1431,20 @@ export default function DrawingCanvas({
   }
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    // Basic palm rejection: a stylus drawing a stroke plus an incidental
-    // palm touch landing mid-stroke is the single most common "my line got
-    // cut off" complaint - ignore a second pointer entirely (don't add it,
-    // don't switch to pinch, don't touch the in-progress draw) when it's a
-    // touch arriving while a pen is already down. Two pens or two touches
-    // (an intentional pinch) are unaffected.
+    // A second pointer landing while a brush/eraser/shape stroke is already
+    // in progress is virtually always incidental (the hand holding the
+    // phone, a resting palm) rather than an intentional pinch/undo gesture -
+    // ignore it entirely (don't add it, don't switch to pinch, don't touch
+    // the in-progress stroke) so a finger-only draw can't get cut off by its
+    // own hand. This trades away starting a pinch-zoom or two-finger-tap
+    // undo mid-stroke; both still work normally between strokes. Pan/select
+    // are left alone since a deliberate two-finger gesture while panning or
+    // selecting is still useful there.
+    if (activePointers.current.size === 1 && drawing.current && tool !== "pan" && tool !== "select") {
+      return;
+    }
+    // Plain palm rejection for pan/select: a touch arriving while a pen is
+    // already down is almost certainly a palm resting on the screen.
     if (activePointers.current.size === 1 && e.pointerType === "touch") {
       const [existing] = [...activePointers.current.values()];
       if (existing.pointerType === "pen") return;
@@ -1769,12 +1777,16 @@ export default function DrawingCanvas({
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
-    // The up/leave/cancel half of the palm-rejection in handlePointerDown:
-    // a touch pointer that was never tracked (because it was rejected as a
-    // palm while a pen was down) still generates its own pointerup/leave
-    // when it lifts - without this check, that untracked event falls
-    // through to the logic below and ends the pen's stroke as if it were
-    // the pen's own pointerup.
+    // The up/leave/cancel half of the ignore-rules in handlePointerDown: a
+    // pointer that was never tracked (because it was rejected as incidental
+    // while a stroke was in progress, or as a palm while a pen was down)
+    // still generates its own pointerup/leave when it lifts - without this
+    // check, that untracked event falls through to the logic below and ends
+    // the real drawing pointer's stroke as if it were that pointer's own
+    // pointerup.
+    if (!activePointers.current.has(e.pointerId) && drawing.current && tool !== "pan" && tool !== "select") {
+      return;
+    }
     if (!activePointers.current.has(e.pointerId) && e.pointerType === "touch") {
       const [existing] = [...activePointers.current.values()];
       if (existing?.pointerType === "pen") return;
