@@ -11,7 +11,6 @@ import {
   CircleDashed,
   Combine,
   Copy,
-  Droplets,
   Eraser,
   Eye,
   EyeOff,
@@ -60,7 +59,6 @@ import {
   stampSpacing as stampSpacingFor,
   textureDab,
   trailingSmoothedPoint,
-  watercolorDab,
   type Pt,
   type StrokeEvent,
   type StrokeLog,
@@ -119,7 +117,6 @@ type Rect = { x: number; y: number; w: number; h: number };
 type BrushStyle =
   | "ink"
   | "pencil"
-  | "watercolor"
   | "airbrush"
   | "spray"
   | "grunge"
@@ -133,7 +130,6 @@ type BrushStyle =
 const BRUSH_STYLES: { id: BrushStyle; label: string; Icon: typeof Paintbrush }[] = [
   { id: "ink", label: "잉크펜", Icon: PenTool },
   { id: "pencil", label: "연필", Icon: Pencil },
-  { id: "watercolor", label: "수채화", Icon: Droplets },
   { id: "airbrush", label: "에어브러시", Icon: SprayCan },
   { id: "spray", label: "스프레이", Icon: Wind },
   { id: "grunge", label: "그런지", Icon: Mountain },
@@ -152,10 +148,11 @@ const ERASER_MODES: { id: EraserMode; label: string; Icon: typeof Eraser }[] = [
   { id: "stroke", label: "선 전체", Icon: Scissors },
 ];
 
-// Canvas2D natively supports these as globalCompositeOperation values - the
-// watercolor brush already uses "multiply" internally (see
-// strokeRenderer.ts's watercolorDab), this just exposes the same mechanism
-// per-layer. Undefined/"source-over" is "normal" (no blending).
+// Canvas2D natively supports these as globalCompositeOperation values - old
+// saved drawings made with the (now-removed) watercolor brush already use
+// "multiply" internally (see strokeRenderer.ts's watercolorDab, kept for
+// replay), this just exposes the same mechanism per-layer. Undefined/
+// "source-over" is "normal" (no blending).
 type BlendMode = "source-over" | "multiply" | "screen" | "overlay" | "darken" | "lighten";
 const BLEND_MODES: { id: BlendMode; label: string }[] = [
   { id: "source-over", label: "표준" },
@@ -1389,8 +1386,6 @@ export default function DrawingCanvas({
       pencilDab(ctx, p, radius, color, flowAlpha, rng);
     } else if (brushStyle === "airbrush") {
       airbrushDab(ctx, p, radius, color, flowAlpha);
-    } else if (brushStyle === "watercolor") {
-      watercolorDab(ctx, p, radius, color, flowAlpha, rng);
     } else {
       textureDab(ctx, p, radius, color, flowAlpha, rng() * Math.PI * 2, brushStyle);
     }
@@ -1992,11 +1987,17 @@ export default function DrawingCanvas({
   return (
     <div ref={outerRef} className="w-full">
       <div
-        className={`relative mx-auto overflow-hidden rounded-xl border-[3px] border-outline bg-white shadow-[0_4px_0_var(--color-outline)] ${
+        className={`relative mx-auto rounded-xl border-[3px] border-outline bg-white shadow-[0_4px_0_var(--color-outline)] ${
           boxSize ? "" : "h-[84dvh] max-h-[1100px] min-h-[420px] w-full md:h-[88dvh]"
         }`}
         style={boxSize ? { width: boxSize.width, height: boxSize.height } : undefined}
       >
+      {/* Clips only the canvas/zoom-pan content to the card's rounded
+          corners - the card itself no longer clips (see below), so the
+          top bar's popovers (brush/eraser/layers/size/etc.) can render
+          past this box's edges instead of being invisibly cut off, which
+          used to happen on narrow mobile widths where a popover was wider
+          than the canvas card. */}
       <div
         ref={viewportRef}
         onPointerDown={handlePointerDown}
@@ -2007,7 +2008,7 @@ export default function DrawingCanvas({
           handlePointerUp(e);
           setCursor((c) => ({ ...c, visible: false }));
         }}
-        className="absolute inset-0 touch-none select-none [-webkit-touch-callout:none]"
+        className="absolute inset-0 touch-none select-none overflow-hidden rounded-xl [-webkit-touch-callout:none]"
         style={{ cursor: tool === "pan" ? "grab" : "crosshair" }}
       >
         <canvas
@@ -2136,8 +2137,17 @@ export default function DrawingCanvas({
           (저장은 오른쪽 끝). Size/opacity used to live in a sidebar that
           floated over the canvas at all times; it's a toggleable popover
           now so it doesn't cover whatever's being drawn underneath it. */}
-      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b-[3px] border-outline bg-card/95 px-3 py-2">
-        <div className="flex items-center gap-1">
+      {/* overflow-x-auto + shrink-0 groups: on a narrow phone there isn't
+          room for every button (back/more/adjust/select/history/undo/redo
+          on the left, size/brush/eraser/layers/color/save on the right),
+          and without this the right group used to get pushed fully off the
+          right edge of the screen with no way to reach it - now the whole
+          bar scrolls horizontally instead. justify-between still spreads
+          the two groups to the bar's edges on screens wide enough to fit
+          both without scrolling (it has no effect once content overflows,
+          so nothing changes on desktop/tablet). */}
+      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 overflow-x-auto border-b-[3px] border-outline bg-card/95 px-3 py-2 [scrollbar-width:thin]">
+        <div className="flex shrink-0 items-center gap-1">
           {onBack && (
             <button
               type="button"
@@ -2222,7 +2232,7 @@ export default function DrawingCanvas({
             <Redo2 size={18} strokeWidth={1.8} />
           </button>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -2325,8 +2335,9 @@ export default function DrawingCanvas({
         </div>
       </div>
 
-      {/* brush style picker: ink / pencil / watercolor / airbrush - anchored
-          top-right since the brush button that opens it now lives there. */}
+      {/* brush style picker: ink / pencil / airbrush / texture brushes -
+          anchored top-right since the brush button that opens it now lives
+          there. */}
       {showBrushPicker && (
         <div className="absolute right-2 top-16 z-30 flex w-40 max-h-[calc(100%-8rem)] flex-col gap-2 overflow-y-auto px-card p-3">
           <div className="flex items-center justify-between">
